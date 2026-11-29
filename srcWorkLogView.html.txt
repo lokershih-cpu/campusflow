@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CampusFlow - 打工工時與薪資明細</title>
+  <style>
+    * { box-sizing: border-box; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+    body { margin: 0; background: #f4f7fb; color: #1e293b; }
+    header { background: #0f766e; color: #fff; padding: 16px 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    header h1 { margin: 0; font-size: 20px; }
+    nav a { color: #e2e8f0; text-decoration: none; margin-left: 14px; padding: 6px 12px; border-radius: 6px; background: rgba(255,255,255,0.14); font-size: 14px; }
+    nav a:hover { background: rgba(255,255,255,0.28); }
+    .container { max-width: 1050px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(15,23,42,0.06); margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    label { display: block; font-size: 13px; color: #475569; margin-bottom: 4px; }
+    input, select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+    button { padding: 9px 14px; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; }
+    .btn-teal { background: #0d9488; color: #fff; }
+    .btn-warn { background: #d97706; color: #fff; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .summary { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 14px; }
+    .box { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 12px 18px; min-width: 170px; }
+    .box strong { display: block; font-size: 20px; color: #0f766e; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 10px 8px; text-align: left; }
+    th { background: #f8fafc; }
+    .msg { margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 14px; display: none; }
+    .msg.ok { display: block; background: #dcfce7; color: #166534; }
+    .msg.err { display: block; background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CampusFlow 打工工時與薪資明細</h1>
+    <nav id="topNav">
+      <a href="?page=schedule">排程總覽</a>
+      <a href="?page=worklog">打工明細</a>
+      <a href="?page=game">奶蛙小遊戲</a>
+    </nav>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <h3>身分驗證</h3>
+      <div class="grid">
+        <div>
+          <label for="ownerIdInput">個人代號／學號</label>
+          <input id="ownerIdInput" type="text" placeholder="例如：s112001" />
+        </div>
+        <div>
+          <label for="passwordInput">管理表密碼（至少 4 碼）</label>
+          <input id="passwordInput" type="password" placeholder="輸入密碼" />
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button class="btn-teal" onclick="loadWorkLogs()">載入打工明細</button>
+        </div>
+      </div>
+      <div id="authMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h3>快速新增打工班表</h3>
+      <div class="grid">
+        <div>
+          <label for="workTitle">班別／工作名稱</label>
+          <input id="workTitle" type="text" placeholder="例如：校內圖書館工讀" />
+        </div>
+        <div>
+          <label for="workDay">星期</label>
+          <select id="workDay">
+            <option value="1">週一</option>
+            <option value="2">週二</option>
+            <option value="3">週三</option>
+            <option value="4">週四</option>
+            <option value="5">週五</option>
+            <option value="6">週六</option>
+            <option value="7">週日</option>
+          </select>
+        </div>
+        <div>
+          <label for="workStart">開始時間</label>
+          <input id="workStart" type="time" value="17:00" />
+        </div>
+        <div>
+          <label for="workEnd">結束時間</label>
+          <input id="workEnd" type="time" value="20:00" />
+        </div>
+        <div>
+          <label for="workRate">時薪（元）</label>
+          <input id="workRate" type="number" min="0" value="190" />
+        </div>
+        <div>
+          <label for="workLoc">地點</label>
+          <input id="workLoc" type="text" placeholder="例如：總圖二樓" />
+        </div>
+      </div>
+      <div style="margin-top:14px; display:flex; gap:8px;">
+        <button class="btn-teal" onclick="addWorkLog(false)">新增打工班表</button>
+        <button id="forceBtn" class="btn-warn" style="display:none;" onclick="addWorkLog(true)">仍要強制儲存</button>
+      </div>
+      <div id="workMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h3>打工統計與清單</h3>
+      <div class="summary">
+        <div class="box">打工班次<strong id="wCount">0</strong></div>
+        <div class="box">每週打工總時數<strong id="wHours">0 hr</strong></div>
+        <div class="box">每週預估薪資<strong id="wPay">$0</strong></div>
+      </div>
+      <div style="max-width:320px; margin-bottom:10px;">
+        <label for="searchKw">搜尋打工名稱或地點</label>
+        <input id="searchKw" type="text" placeholder="輸入關鍵字" oninput="loadWorkLogs()" />
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>星期</th>
+            <th>時段</th>
+            <th>名稱</th>
+            <th>地點</th>
+            <th>工時</th>
+            <th>時薪</th>
+            <th>預估薪資</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="workBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const DAY_NAMES = { '1': '週一', '2': '週二', '3': '週三', '4': '週四', '5': '週五', '6': '週六', '7': '週日' };
+    const SESSION_KEY = 'campusflow_auth_session';
+
+    function initNav() {
+      google.script.run.withSuccessHandler(url => {
+        if (!url) return;
+        const links = document.querySelectorAll('#topNav a');
+        links[0].href = url + '?page=schedule';
+        links[1].href = url + '?page=worklog';
+        links[2].href = url + '?page=game';
+      }).getWebAppUrl();
+    }
+
+    function getAuth() {
+      return {
+        ownerId: document.getElementById('ownerIdInput').value.trim(),
+        rawPassword: document.getElementById('passwordInput').value.trim()
+      };
+    }
+
+    function showMsg(id, text, ok) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = 'msg ' + (ok ? 'ok' : 'err');
+    }
+
+    function loadWorkLogs() {
+      const auth = getAuth();
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(auth));
+      if (!auth.ownerId || auth.rawPassword.length < 4) return;
+
+      const kw = document.getElementById('searchKw').value;
+      google.script.run.withSuccessHandler(res => {
+        if (!res.ok) {
+          showMsg('authMsg', res.message, false);
+          return;
+        }
+        showMsg('authMsg', `已載入「${res.ownerId}」的打工資料。`, true);
+        document.getElementById('wCount').textContent = res.summary.count;
+        document.getElementById('wHours').textContent = res.summary.totalHours + ' hr';
+        document.getElementById('wPay').textContent = '$' + res.summary.totalPay.toLocaleString();
+
+        const tbody = document.getElementById('workBody');
+        if (!res.items.length) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#64748b;">尚無打工紀錄</td></tr>';
+          return;
+        }
+        tbody.innerHTML = res.items.map(it => `
+          <tr>
+            <td>${DAY_NAMES[it.dayOfWeek] || it.dayOfWeek}</td>
+            <td>${it.startTime} - ${it.endTime}</td>
+            <td>${escapeHtml(it.title)}</td>
+            <td>${escapeHtml(it.location)}</td>
+            <td>${it.hours} hr</td>
+            <td>$${it.hourlyRate}</td>
+            <td>$${it.estPay}</td>
+            <td><button class="btn-danger" onclick="delWork('${it.id}')">刪除</button></td>
+          </tr>
+        `).join('');
+      }).getScheduleData('打工', 'ALL', kw, auth.ownerId, auth.rawPassword);
+    }
+
+    function addWorkLog(forceSave) {
+      const auth = getAuth();
+      if (!auth.ownerId || auth.rawPassword.length < 4) {
+        showMsg('workMsg', '請先輸入個人代號與至少 4 碼密碼。', false);
+        return;
+      }
+
+      const payload = {
+        title: document.getElementById('workTitle').value.trim(),
+        category: '打工',
+        dayOfWeek: document.getElementById('workDay').value,
+        startTime: document.getElementById('workStart').value,
+        endTime: document.getElementById('workEnd').value,
+        hourlyRate: Number(document.getElementById('workRate').value || 0),
+        location: document.getElementById('workLoc').value.trim(),
+        forceSave: Boolean(forceSave)
+      };
+
+      google.script.run.withSuccessHandler(res => {
+        if (res.isConflict) {
+          showMsg('workMsg', res.message, false);
+          document.getElementById('forceBtn').style.display = 'inline-block';
+          return;
+        }
+        if (!res.ok) {
+          showMsg('workMsg', res.message, false);
+          return;
+        }
+        document.getElementById('forceBtn').style.display = 'none';
+        document.getElementById('workTitle').value = '';
+        document.getElementById('workLoc').value = '';
+        showMsg('workMsg', res.message, true);
+        loadWorkLogs();
+      }).createSchedule(payload, auth.ownerId, auth.rawPassword);
+    }
+
+    function delWork(id) {
+      const auth = getAuth();
+      google.script.run.withSuccessHandler(res => {
+        showMsg('workMsg', res.message, res.ok);
+        if (res.ok) loadWorkLogs();
+      }).deleteSchedule(id, auth.ownerId, auth.rawPassword);
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      initNav();
+      const saved = sessionStorage.getItem(SESSION_KEY);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (parsed.ownerId) document.getElementById('ownerIdInput').value = parsed.ownerId;
+          if (parsed.rawPassword) document.getElementById('passwordInput').value = parsed.rawPassword;
+          if (parsed.ownerId && parsed.rawPassword) loadWorkLogs();
+        } catch (e) {}
+      }
+    });
+  </script>
+</body>
+</html>
