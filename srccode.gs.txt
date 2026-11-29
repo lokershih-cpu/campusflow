@@ -1,0 +1,487 @@
+const SPREADSHEET_ID = '1X7Xg9NKfX47HxUGssOB30jUzbnMO116F9eKitjIirhU';
+
+const SHEET_SCHEDULES = 'Schedules';
+const SHEET_PROFILES = 'Profiles';
+const SHEET_SCORES = 'GameScores';
+const SHEET_SCORES_BY_MODE = 'GameScores_ByMode';
+
+function doGet(e) {
+  const page = (e && e.parameter && e.parameter.page) ? String(e.parameter.page).toLowerCase() : 'schedule';
+  let templateName = 'ScheduleView';
+  let title = 'CampusFlow - 課表與打工排程管理';
+
+  if (page === 'worklog') {
+    templateName = 'WorkLogView';
+    title = 'CampusFlow - 打工工時與薪資明細';
+  } else if (page === 'game') {
+    templateName = 'MiniGame';
+    title = 'CampusFlow - 奶蛙・奶蛋・奶雞小遊戲中心';
+  }
+
+  return HtmlService.createTemplateFromFile(templateName)
+    .evaluate()
+    .setTitle(title)
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function getWebAppUrl() {
+  return ScriptApp.getService().getUrl();
+}
+
+function getSpreadsheet_() {
+  return SpreadsheetApp.openById(SPREADSHEET_ID);
+}
+
+function ensureSheets_() {
+  const ss = getSpreadsheet_();
+
+  let schSheet = ss.getSheetByName(SHEET_SCHEDULES);
+  if (!schSheet) {
+    schSheet = ss.insertSheet(SHEET_SCHEDULES);
+    schSheet.appendRow([
+      'id', 'title', 'category', 'dayOfWeek', 'startTime', 'endTime',
+      'hourlyRate', 'location', 'ownerId', 'createdAt'
+    ]);
+  }
+
+  let profSheet = ss.getSheetByName(SHEET_PROFILES);
+  if (!profSheet) {
+    profSheet = ss.insertSheet(SHEET_PROFILES);
+    profSheet.appendRow(['ownerId', 'passwordHash', 'createdAt']);
+  }
+
+  let scoreSheet = ss.getSheetByName(SHEET_SCORES);
+  if (!scoreSheet) {
+    scoreSheet = ss.insertSheet(SHEET_SCORES);
+    scoreSheet.appendRow(['ownerId', 'bestScore', 'updatedAt']);
+  }
+
+  let modeScoreSheet = ss.getSheetByName(SHEET_SCORES_BY_MODE);
+  if (!modeScoreSheet) {
+    modeScoreSheet = ss.insertSheet(SHEET_SCORES_BY_MODE);
+    modeScoreSheet.appendRow(['ownerId', 'modeKey', 'bestScore', 'updatedAt']);
+  }
+
+  return { ss, schSheet, profSheet, scoreSheet, modeScoreSheet };
+}
+
+function hashPassword_(ownerId, rawPassword) {
+  const cleanOwner = String(ownerId || '').trim().toLowerCase();
+  const cleanPwd = String(rawPassword || '').trim();
+  const bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    cleanOwner + '::' + cleanPwd,
+    Utilities.Charset.UTF_8
+  );
+  return bytes.map(b => ('0' + ((b + 256) % 256).toString(16)).slice(-2)).join('');
+}
+
+function verifyOrRegisterOwner_(ownerId, rawPassword) {
+  const cleanOwner = String(ownerId || '').trim();
+  const cleanPwd = String(rawPassword || '').trim();
+
+  if (!cleanOwner) {
+    return { ok: false, message: '請先輸入個人代號或學號。' };
+  }
+  if (!cleanPwd || cleanPwd.length < 4) {
+    return { ok: false, message: '請輸入至少 4 碼的管理表密碼。' };
+  }
+
+  const { profSheet } = ensureSheets_();
+  const values = profSheet.getDataRange().getValues();
+  const targetHash = hashPassword_(cleanOwner, cleanPwd);
+  const lowerOwner = cleanOwner.toLowerCase();
+
+  for (let i = 1; i < values.length; i++) {
+    const rowOwner = String(values[i][0] || '').trim();
+    const rowHash = String(values[i][1] || '').trim();
+    if (rowOwner.toLowerCase() === lowerOwner) {
+      if (rowHash === targetHash) {
+        return { ok: true, isNew: false, ownerId: rowOwner };
+      }
+      return { ok: false, message: '此代號已存在，但管理表密碼不正確。' };
+    }
+  }
+
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  profSheet.appendRow([cleanOwner, targetHash, nowStr]);
+  return { ok: true, isNew: true, ownerId: cleanOwner };
+}
+
+function toMinutes_(hhmm) {
+  const parts = String(hhmm || '').split(':');
+  if (parts.length !== 2) return NaN;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return NaN;
+  return h * 60 + m;
+}
+
+function normalizeTime_(val) {
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'HH:mm');
+  }
+  const str = String(val || '').trim();
+  const match = str.match(/^(\d{1,2}):(\d{2})/);
+  if (match) {
+    const h = ('0' + Number(match[1])).slice(-2);
+    const m = ('0' + Number(match[2])).slice(-2);
+    return h + ':' + m;
+  }
+  return str;
+}
+
+function isTimeOverlap_(startA, endA, startB, endB) {
+  const a1 = toMinutes_(startA);
+  const a2 = toMinutes_(endA);
+  const b1 = toMinutes_(startB);
+  const b2 = toMinutes_(endB);
+  if ([a1, a2, b1, b2].some(isNaN)) return false;
+  return a1 < b2 && b1 < a2;
+}
+
+function getScheduleData(filterCategory, filterDay, keyword, ownerId, rawPassword) {
+  const auth = verifyOrRegisterOwner_(ownerId, rawPassword);
+  if (!auth.ok) {
+    return { ok: false, message: auth.message, items: [], summary: { totalHours: 0, totalPay: 0, count: 0 } };
+  }
+
+  const { schSheet } = ensureSheets_();
+  const rows = schSheet.getDataRange().getValues();
+  const targetOwnerLower = auth.ownerId.toLowerCase();
+  const catFilter = String(filterCategory || 'ALL').trim();
+  const dayFilter = String(filterDay || 'ALL').trim();
+  const kw = String(keyword || '').trim().toLowerCase();
+
+  const items = [];
+  let totalHours = 0;
+  let totalPay = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const rowOwner = String(r[8] || '').trim();
+    if (!rowOwner || rowOwner.toLowerCase() !== targetOwnerLower) continue;
+
+    const id = String(r[0] || '');
+    const title = String(r[1] || '');
+    const category = String(r[2] || '課程');
+    const dayOfWeek = String(r[3] || '1');
+    const startTime = normalizeTime_(r[4]);
+    const endTime = normalizeTime_(r[5]);
+    const hourlyRate = Number(r[6] || 0);
+    const location = String(r[7] || '');
+
+    const diffMin = toMinutes_(endTime) - toMinutes_(startTime);
+    const hours = diffMin > 0 ? Math.round((diffMin / 60) * 100) / 100 : 0;
+    const estPay = category === '打工' ? Math.round(hours * hourlyRate) : 0;
+
+    totalHours += hours;
+    totalPay += estPay;
+
+    if (catFilter !== 'ALL' && category !== catFilter) continue;
+    if (dayFilter !== 'ALL' && dayOfWeek !== dayFilter) continue;
+    if (kw) {
+      const hay = (title + ' ' + category + ' ' + location).toLowerCase();
+      if (hay.indexOf(kw) === -1) continue;
+    }
+
+    items.push({
+      id, title, category, dayOfWeek, startTime, endTime,
+      hourlyRate, location, ownerId: rowOwner, hours, estPay
+    });
+  }
+
+  items.sort((a, b) => {
+    if (a.dayOfWeek !== b.dayOfWeek) return Number(a.dayOfWeek) - Number(b.dayOfWeek);
+    return toMinutes_(a.startTime) - toMinutes_(b.startTime);
+  });
+
+  return {
+    ok: true,
+    isNewOwner: auth.isNew,
+    ownerId: auth.ownerId,
+    items,
+    summary: {
+      totalHours: Math.round(totalHours * 100) / 100,
+      totalPay: Math.round(totalPay),
+      count: items.length
+    }
+  };
+}
+
+function createSchedule(payload, ownerId, rawPassword) {
+  const auth = verifyOrRegisterOwner_(ownerId, rawPassword);
+  if (!auth.ok) return { ok: false, message: auth.message };
+
+  const title = String(payload.title || '').trim();
+  const category = String(payload.category || '課程').trim();
+  const dayOfWeek = String(payload.dayOfWeek || '1').trim();
+  const startTime = normalizeTime_(payload.startTime);
+  const endTime = normalizeTime_(payload.endTime);
+  const hourlyRate = category === '打工' ? Math.max(0, Number(payload.hourlyRate || 0)) : 0;
+  const location = String(payload.location || '').trim();
+  const forceSave = Boolean(payload.forceSave);
+
+  if (!title) return { ok: false, message: '請輸入行程名稱。' };
+  if (toMinutes_(endTime) <= toMinutes_(startTime) || isNaN(toMinutes_(startTime)) || isNaN(toMinutes_(endTime))) {
+    return { ok: false, message: '結束時間必須晚於開始時間（24 小時制 HH:mm）。' };
+  }
+
+  const { schSheet } = ensureSheets_();
+  const rows = schSheet.getDataRange().getValues();
+  const targetOwnerLower = auth.ownerId.toLowerCase();
+  const conflicts = [];
+
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (String(r[8] || '').trim().toLowerCase() !== targetOwnerLower) continue;
+    if (String(r[3] || '').trim() !== dayOfWeek) continue;
+    const exStart = normalizeTime_(r[4]);
+    const exEnd = normalizeTime_(r[5]);
+    if (isTimeOverlap_(startTime, endTime, exStart, exEnd)) {
+      conflicts.push(`${String(r[1] || '')} (${exStart}-${exEnd})`);
+    }
+  }
+
+  if (conflicts.length > 0 && !forceSave) {
+    return {
+      ok: false,
+      isConflict: true,
+      message: '同日已有重疊行程：' + conflicts.join('、') + '。是否仍要強制儲存？'
+    };
+  }
+
+  const id = 'SCH-' + Utilities.getUuid().slice(0, 8);
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  schSheet.appendRow([
+    id, title, category, dayOfWeek, startTime, endTime,
+    hourlyRate, location, auth.ownerId, nowStr
+  ]);
+
+  return { ok: true, id, message: '行程已新增。' };
+}
+
+function updateSchedule(payload, ownerId, rawPassword) {
+  const auth = verifyOrRegisterOwner_(ownerId, rawPassword);
+  if (!auth.ok) return { ok: false, message: auth.message };
+
+  const id = String(payload.id || '').trim();
+  const title = String(payload.title || '').trim();
+  const category = String(payload.category || '課程').trim();
+  const dayOfWeek = String(payload.dayOfWeek || '1').trim();
+  const startTime = normalizeTime_(payload.startTime);
+  const endTime = normalizeTime_(payload.endTime);
+  const hourlyRate = category === '打工' ? Math.max(0, Number(payload.hourlyRate || 0)) : 0;
+  const location = String(payload.location || '').trim();
+  const forceSave = Boolean(payload.forceSave);
+
+  if (!id) return { ok: false, message: '缺少行程編號。' };
+  if (!title) return { ok: false, message: '請輸入行程名稱。' };
+  if (toMinutes_(endTime) <= toMinutes_(startTime) || isNaN(toMinutes_(startTime)) || isNaN(toMinutes_(endTime))) {
+    return { ok: false, message: '結束時間必須晚於開始時間（24 小時制 HH:mm）。' };
+  }
+
+  const { schSheet } = ensureSheets_();
+  const rows = schSheet.getDataRange().getValues();
+  const targetOwnerLower = auth.ownerId.toLowerCase();
+  let targetRowIndex = -1;
+  const conflicts = [];
+
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const rowId = String(r[0] || '').trim();
+    const rowOwner = String(r[8] || '').trim().toLowerCase();
+    if (rowId === id) {
+      if (rowOwner !== targetOwnerLower) {
+        return { ok: false, message: '無權修改其他帳號的行程。' };
+      }
+      targetRowIndex = i + 1;
+      continue;
+    }
+    if (rowOwner === targetOwnerLower && String(r[3] || '').trim() === dayOfWeek) {
+      const exStart = normalizeTime_(r[4]);
+      const exEnd = normalizeTime_(r[5]);
+      if (isTimeOverlap_(startTime, endTime, exStart, exEnd)) {
+        conflicts.push(`${String(r[1] || '')} (${exStart}-${exEnd})`);
+      }
+    }
+  }
+
+  if (targetRowIndex === -1) {
+    return { ok: false, message: '找不到指定的行程資料。' };
+  }
+
+  if (conflicts.length > 0 && !forceSave) {
+    return {
+      ok: false,
+      isConflict: true,
+      message: '同日已有重疊行程：' + conflicts.join('、') + '。是否仍要強制儲存？'
+    };
+  }
+
+  schSheet.getRange(targetRowIndex, 2, 1, 7).setValues([[
+    title, category, dayOfWeek, startTime, endTime, hourlyRate, location
+  ]]);
+
+  return { ok: true, message: '行程已更新。' };
+}
+
+function deleteSchedule(id, ownerId, rawPassword) {
+  const auth = verifyOrRegisterOwner_(ownerId, rawPassword);
+  if (!auth.ok) return { ok: false, message: auth.message };
+
+  const targetId = String(id || '').trim();
+  const { schSheet } = ensureSheets_();
+  const rows = schSheet.getDataRange().getValues();
+  const targetOwnerLower = auth.ownerId.toLowerCase();
+
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === targetId) {
+      if (String(rows[i][8] || '').trim().toLowerCase() !== targetOwnerLower) {
+        return { ok: false, message: '無權刪除其他帳號的行程。' };
+      }
+      schSheet.deleteRow(i + 1);
+      return { ok: true, message: '行程已刪除。' };
+    }
+  }
+
+  return { ok: false, message: '找不到要刪除的行程。' };
+}
+
+function normalizeGameMode_(modeKey) {
+  const m = String(modeKey || 'ALL').trim().toLowerCase();
+  const valid = ['all', 'frog', 'reflex', 'flip', 'salary', 's67'];
+  return valid.indexOf(m) !== -1 ? m : 'all';
+}
+
+function syncLegacyTotalScore_(ss, cleanOwner, nowStr) {
+  const modeScoreSheet = ss.getSheetByName(SHEET_SCORES_BY_MODE);
+  const scoreSheet = ss.getSheetByName(SHEET_SCORES);
+  if (!modeScoreSheet || !scoreSheet) return;
+
+  const lowerOwner = cleanOwner.toLowerCase();
+  const mRows = modeScoreSheet.getDataRange().getValues();
+  let sumBest = 0;
+
+  for (let i = 1; i < mRows.length; i++) {
+    if (String(mRows[i][0] || '').trim().toLowerCase() === lowerOwner) {
+      sumBest += Number(mRows[i][2] || 0);
+    }
+  }
+
+  const sRows = scoreSheet.getDataRange().getValues();
+  for (let i = 1; i < sRows.length; i++) {
+    if (String(sRows[i][0] || '').trim().toLowerCase() === lowerOwner) {
+      scoreSheet.getRange(i + 1, 2, 1, 2).setValues([[sumBest, nowStr]]);
+      return;
+    }
+  }
+  scoreSheet.appendRow([cleanOwner, sumBest, nowStr]);
+}
+
+function saveGameScore(score, ownerId, rawPassword, modeKey) {
+  const auth = verifyOrRegisterOwner_(ownerId, rawPassword);
+  if (!auth.ok) return { ok: false, message: auth.message };
+
+  const numericScore = Math.max(0, Math.round(Number(score || 0)));
+  const cleanMode = normalizeGameMode_(modeKey || 'frog');
+  const targetMode = cleanMode === 'all' ? 'frog' : cleanMode;
+
+  const { ss, modeScoreSheet } = ensureSheets_();
+  const rows = modeScoreSheet.getDataRange().getValues();
+  const lowerOwner = auth.ownerId.toLowerCase();
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+
+  let foundRow = -1;
+  let prevBest = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const rOwner = String(rows[i][0] || '').trim().toLowerCase();
+    const rMode = normalizeGameMode_(rows[i][1]);
+    if (rOwner === lowerOwner && rMode === targetMode) {
+      foundRow = i + 1;
+      prevBest = Number(rows[i][2] || 0);
+      break;
+    }
+  }
+
+  const nextBest = Math.max(prevBest, numericScore);
+  if (foundRow !== -1) {
+    modeScoreSheet.getRange(foundRow, 3, 1, 2).setValues([[nextBest, nowStr]]);
+  } else {
+    modeScoreSheet.appendRow([auth.ownerId, targetMode, nextBest, nowStr]);
+  }
+
+  syncLegacyTotalScore_(ss, auth.ownerId, nowStr);
+
+  return {
+    ok: true,
+    ownerId: auth.ownerId,
+    modeKey: targetMode,
+    score: numericScore,
+    bestScore: nextBest,
+    isNewRecord: numericScore > prevBest,
+    message: numericScore > prevBest ? '恭喜刷新此模式最高紀錄！' : '成績已同步至雲端。'
+  };
+}
+
+function getGameLeaderboard(ownerId, modeKey) {
+  const { ss, modeScoreSheet } = ensureSheets_();
+  const cleanMode = normalizeGameMode_(modeKey || 'all');
+  const cleanOwnerLower = String(ownerId || '').trim().toLowerCase();
+  const rows = modeScoreSheet.getDataRange().getValues();
+
+  const mapByOwner = {};
+
+  for (let i = 1; i < rows.length; i++) {
+    const rOwner = String(rows[i][0] || '').trim();
+    const rMode = normalizeGameMode_(rows[i][1]);
+    const rScore = Number(rows[i][2] || 0);
+    const rUpdated = String(rows[i][3] || '');
+    if (!rOwner) continue;
+
+    if (cleanMode !== 'all' && rMode !== cleanMode) continue;
+
+    const key = rOwner.toLowerCase();
+    if (!mapByOwner[key]) {
+      mapByOwner[key] = {
+        ownerId: rOwner,
+        bestScore: 0,
+        updatedAt: rUpdated
+      };
+    }
+
+    if (cleanMode === 'all') {
+      mapByOwner[key].bestScore += rScore;
+    } else {
+      mapByOwner[key].bestScore = Math.max(mapByOwner[key].bestScore, rScore);
+    }
+
+    if (rUpdated && rUpdated > mapByOwner[key].updatedAt) {
+      mapByOwner[key].updatedAt = rUpdated;
+    }
+  }
+
+  const list = Object.keys(mapByOwner)
+    .map(k => mapByOwner[k])
+    .sort((a, b) => b.bestScore - a.bestScore);
+
+  const top10 = list.slice(0, 10).map((entry, idx) => ({
+    rank: idx + 1,
+    ownerId: entry.ownerId,
+    bestScore: entry.bestScore,
+    updatedAt: entry.updatedAt
+  }));
+
+  let myBestScore = 0;
+  if (cleanOwnerLower && mapByOwner[cleanOwnerLower]) {
+    myBestScore = mapByOwner[cleanOwnerLower].bestScore;
+  }
+
+  return {
+    ok: true,
+    modeKey: cleanMode,
+    top10,
+    myBestScore
+  };
+}
