@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CampusFlow - 奶蛙・奶蛋・奶雞小遊戲中心</title>
+  <style>
+    * { box-sizing: border-box; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; }
+    header { background: #1e293b; padding: 16px 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #334155; }
+    header h1 { margin: 0; font-size: 20px; }
+    nav a { color: #e2e8f0; text-decoration: none; margin-left: 12px; padding: 6px 12px; border-radius: 6px; background: #334155; font-size: 14px; }
+    .container { max-width: 1080px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    @media (max-width: 820px) { .container { grid-template-columns: 1fr; } }
+    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    input { padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 14px; }
+    button { padding: 8px 13px; border-radius: 8px; border: none; cursor: pointer; font-weight: 600; font-size: 14px; background: #334155; color: #f8fafc; }
+    button.active { background: #f59e0b; color: #0f172a; }
+    button.primary { background: #22c55e; color: #052e16; }
+    .stage { background: #0b1120; border: 2px dashed #334155; border-radius: 12px; min-height: 280px; padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; position: relative; }
+    .hud { display: flex; justify-content: space-between; width: 100%; font-size: 15px; margin-bottom: 12px; color: #cbd5e1; }
+    .flip-grid { display: grid; grid-template-columns: repeat(4, 68px); gap: 10px; justify-content: center; margin-top: 12px; }
+    .flip-card { width: 68px; height: 68px; font-size: 26px; background: #334155; border-radius: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .flip-card.revealed { background: #0284c7; }
+    .s67-badge { font-size: 56px; font-weight: 900; padding: 14px 28px; border-radius: 18px; background: linear-gradient(135deg, #f97316, #ef4444); box-shadow: 0 0 28px rgba(249, 115, 22, 0.75); animation: pulseFire 0.45s infinite alternate; margin: 12px 0; }
+    @keyframes pulseFire { from { transform: scale(1); } to { transform: scale(1.08); } }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid #334155; text-align: left; }
+    .status-note { font-size: 13px; color: #94a3b8; margin-top: 10px; min-height: 20px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>奶蛙・奶蛋・奶雞小遊戲中心</h1>
+    <nav id="topNav">
+      <a href="?page=schedule">排程總覽</a>
+      <a href="?page=worklog">打工明細</a>
+      <a href="?page=game">奶蛙小遊戲</a>
+    </nav>
+  </header>
+
+  <div class="container">
+    <div>
+      <div class="panel">
+        <div class="row">
+          <input id="playerId" type="text" placeholder="玩家代號／學號" style="width:150px;" />
+          <input id="playerPwd" type="password" placeholder="密碼（≥4碼）" style="width:150px;" />
+          <button onclick="cycleCreatureStyle()">造型：<span id="creatureLabel">🐸 奶蛙</span></button>
+          <button onclick="toggleSound()">音效：<span id="soundLabel">開啟</span></button>
+        </div>
+        <div class="row" id="modeButtons">
+          <button class="active" data-mode="frog" onclick="switchMode('frog')">奶蛙保衛戰</button>
+          <button data-mode="reflex" onclick="switchMode('reflex')">反應力點擊</button>
+          <button data-mode="flip" onclick="switchMode('flip')">配對翻牌</button>
+          <button data-mode="salary" onclick="switchMode('salary')">薪資計算機</button>
+          <button data-mode="s67" onclick="switchMode('s67')">🔥 67 大挑戰</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="hud">
+          <div>模式：<strong id="hudMode">奶蛙保衛戰</strong></div>
+          <div>本局得分：<strong id="hudScore">0</strong></div>
+          <div>個人最高：<strong id="hudBest">0</strong></div>
+        </div>
+        <div class="stage" id="gameStage"></div>
+        <div class="status-note" id="gameStatus">按「開始本局」挑戰，一失誤即結束（Sudden Death）。</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <h3>分模式排行榜 Top 10</h3>
+        <div class="row" id="boardTabs">
+          <button class="active" data-board="all" onclick="selectBoardTab('all')">總分</button>
+          <button data-board="frog" onclick="selectBoardTab('frog')">奶蛙</button>
+          <button data-board="reflex" onclick="selectBoardTab('reflex')">反應</button>
+          <button data-board="flip" onclick="selectBoardTab('flip')">翻牌</button>
+          <button data-board="salary" onclick="selectBoardTab('salary')">薪資</button>
+          <button data-board="s67" onclick="selectBoardTab('s67')">67</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>#</th><th>玩家</th><th>最高分</th></tr>
+          </thead>
+          <tbody id="boardBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CREATURES = [
+      { key: 'frog', label: '🐸 奶蛙' },
+      { key: 'egg', label: '🥚 奶蛋' },
+      { key: 'chick', label: '🐥 奶雞' }
+    ];
+    const MODE_NAMES = {
+      frog: '奶蛙保衛戰',
+      reflex: '反應力點擊',
+      flip: '配對翻牌',
+      salary: '薪資計算機',
+      s67: '🔥 67 大挑戰'
+    };
+    const SESSION_KEY = 'campusflow_auth_session';
+
+    let creatureIdx = 0;
+    let soundEnabled = true;
+    let currentMode = 'frog';
+    let boardMode = 'all';
+    let score = 0;
+    let timers = [];
+    let lastS67ClickAt = 0;
+    let flipStartAt = 0;
+    let flipMoves = 0;
+    let flipMatched = 0;
+    let flipLock = false;
+    let firstFlipCard = null;
+    let targetSalaryAns = 0;
+
+    function clearAllTimers() {
+      timers.forEach(id => {
+        clearInterval(id);
+        clearTimeout(id);
+      });
+      timers = [];
+    }
+
+    function playTone(freq, durationMs) {
+      if (!soundEnabled) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.value = 0.08;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, durationMs);
+      } catch (e) {}
+    }
+
+    function cycleCreatureStyle() {
+      creatureIdx = (creatureIdx + 1) % CREATURES.length;
+      document.getElementById('creatureLabel').textContent = CREATURES[creatureIdx].label;
+      if (currentMode === 'frog' || currentMode === 'reflex') {
+        renderIdleStage();
+      }
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById('soundLabel').textContent = soundEnabled ? '開啟' : '靜音';
+    }
+
+    function switchMode(mode) {
+      clearAllTimers();
+      currentMode = mode;
+      score = 0;
+      document.getElementById('hudMode').textContent = MODE_NAMES[mode];
+      document.getElementById('hudScore').textContent = '0';
+      document.querySelectorAll('#modeButtons button').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+      });
+      renderIdleStage();
+      refreshLeaderboard();
+    }
+
+    function renderIdleStage() {
+      const icon = CREATURES[creatureIdx].label.split(' ')[0];
+      const stage = document.getElementById('gameStage');
+      stage.innerHTML = `
+        <div style="font-size:48px; margin-bottom:10px;">${icon}</div>
+        <p style="color:#cbd5e1; max-width:360px;">模式：<strong>${MODE_NAMES[currentMode]}</strong><br/>採 Sudden Death 規則，失誤即結算並同步雲端。</p>
+        <button class="primary" onclick="startCurrentMode()">開始本局</button>
+      `;
+    }
+
+    function startCurrentMode() {
+      clearAllTimers();
+      score = 0;
+      document.getElementById('hudScore').textContent = '0';
+      document.getElementById('gameStatus').textContent = '挑戰進行中...';
+      playTone(520, 110);
+
+      if (currentMode === 'frog') startFrogGame();
+      else if (currentMode === 'reflex') startReflexGame();
+      else if (currentMode === 'flip') startFlipGame();
+      else if (currentMode === 'salary') startSalaryGame();
+      else if (currentMode === 's67') startS67Game();
+    }
+
+    function endGame(reason) {
+      clearAllTimers();
+      playTone(220, 220);
+      const finalScore = Math.max(0, Math.round(score));
+      document.getElementById('hudScore').textContent = String(finalScore);
+      document.getElementById('gameStatus').textContent = `${reason}｜本局得分：${finalScore}`;
+      uploadScoreToCloud(finalScore);
+    }
+
+    function startFrogGame() {
+      const icon = CREATURES[creatureIdx].label.split(' ')[0];
+      const stage = document.getElementById('gameStage');
+      stage.innerHTML = `
+        <div style="font-size:42px; margin-bottom:14px;">${icon} 🛡️</div>
+        <div style="display:flex; gap:12px;">
+          <button class="primary" onclick="hitFrogAction('good')">🍈 接住好物 (+20)</button>
+          <button style="background:#ef4444;color:#fff;" onclick="endGame('踩到陷阱！Sudden Death 結束')">💣 避開地雷</button>
+        </div>
+      `;
+      const id = setInterval(() => {
+        if (Math.random() < 0.28) {
+          endGame('超時未防守！Sudden Death 結束');
+        }
+      }, 1600);
+      timers.push(id);
+    }
+
+    function hitFrogAction() {
+      score += 20;
+      document.getElementById('hudScore').textContent = String(score);
+      playTone(660, 80);
+    }
+
+    function startReflexGame() {
+      const icon = CREATURES[creatureIdx].label.split(' ')[0];
+      const stage = document.getElementById('gameStage');
+      stage.innerHTML = `<p style="color:#fbbf24;">等畫面變綠再點 ${icon}！提前點或太慢皆結束。</p>`;
+      const waitMs = 900 + Math.floor(Math.random() * 1400);
+      const t1 = setTimeout(() => {
+        const appearedAt = Date.now();
+        stage.innerHTML = `<button class="primary" style="font-size:22px;padding:18px 28px;" onclick="scoreReflex(${appearedAt})">${icon} 立即點擊！</button>`;
+        const t2 = setTimeout(() => {
+          endGame('反應逾時！Sudden Death 結束');
+        }, 1200);
+        timers.push(t2);
+      }, waitMs);
+      timers.push(t1);
+    }
+
+    function scoreReflex(appearedAt) {
+      clearAllTimers();
+      const rt = Math.max(80, Date.now() - appearedAt);
+      const gained = Math.max(50, 600 - Math.floor(rt / 2));
+      score += gained;
+      document.getElementById('hudScore').textContent = String(score);
+      playTone(780, 90);
+      const t3 = setTimeout(startReflexGame, 450);
+      timers.push(t3);
+    }
+
+    function startFlipGame() {
+      flipStartAt = Date.now();
+      flipMoves = 0;
+      flipMatched = 0;
+      flipLock = false;
+      firstFlipCard = null;
+      const deck = ['🐸', '🥚', '🐥', '🔥', '🐸', '🥚', '🐥', '🔥'].sort(() => Math.random() - 0.5);
+      const stage = document.getElementById('gameStage');
+      stage.innerHTML = `<div>翻出全部配對，越快完成分數越高！</div><div class="flip-grid" id="flipGrid"></div>`;
+      const grid = document.getElementById('flipGrid');
+      deck.forEach((sym, idx) => {
+        const div = document.createElement('div');
+        div.className = 'flip-card';
+        div.dataset.sym = sym;
+        div.dataset.idx = String(idx);
+        div.textContent = '❓';
+        div.onclick = () => onFlipCard(div);
+        grid.appendChild(div);
+      });
+    }
+
+    function onFlipCard(card) {
+      if (flipLock || card.classList.contains('revealed') || card === firstFlipCard) return;
+      card.textContent = card.dataset.sym;
+      card.classList.add('revealed');
+      playTone(600, 70);
+
+      if (!firstFlipCard) {
+        firstFlipCard = card;
+        return;
+      }
+
+      flipMoves += 1;
+      if (firstFlipCard.dataset.sym === card.dataset.sym) {
+        flipMatched += 1;
+        firstFlipCard = null;
+        if (flipMatched === 4) {
+          const elapsedSec = Math.max(1, (Date.now() - flipStartAt) / 1000);
+          score = Math.max(100, Math.round(1200 / elapsedSec - flipMoves * 15));
+          endGame(`完成翻牌（${elapsedSec.toFixed(1)}s / ${flipMoves} 步）`);
+        }
+      } else {
+        flipLock = true;
+        const prev = firstFlipCard;
+        firstFlipCard = null;
+        const t = setTimeout(() => {
+          prev.textContent = '❓';
+          prev.classList.remove('revealed');
+          card.textContent = '❓';
+          card.classList.remove('revealed');
+          flipLock = false;
+        }, 550);
+        timers.push(t);
+      }
+    }
+
+    function startSalaryGame() {
+      const hours = 2 + Math.floor(Math.random() * 5);
+      const rate = [183, 190, 200, 220][Math.floor(Math.random() * 4)];
+      targetSalaryAns = hours * rate;
+      const options = [targetSalaryAns, targetSalaryAns + rate, Math.max(0, targetSalaryAns - 100)].sort(() => Math.random() - 0.5);
+      const stage = document.getElementById('gameStage');
+      stage.innerHTML = `
+        <div style="font-size:18px; margin-bottom:14px;">工時 <strong>${hours} 小時</strong> × 時薪 <strong>$${rate}</strong> = ？</div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
+          ${options.map(v => `<button class="primary" onclick="checkSalary(${v})">$${v}</button>`).join('')}
+        </div>
+      `;
+    }
+
+    function checkSalary(chosen) {
+      if (chosen === targetSalaryAns) {
+        score += 100;
+        document.getElementById('hudScore').textContent = String(score);
+        playTone(840, 90);
+        startSalaryGame();
+      } else {
+        endGame(`算錯囉！正確答案是 $${targetSalaryAns}`);
+      }
+    }
+
+    function startS67Game() {
+      lastS67ClickAt = Date.now();
+      let leftSec = 10;
+      const stage = document.getElementById('gameStage');
+      stage.innerHTML = `
+        <div>剩餘時間：<strong id="s67Timer">${leftSec}</strong> 秒</div>
+        <div class="s67-badge">🔥 67 🔥</div>
+        <button class="primary" style="font-size:18px;padding:12px 24px;" onclick="hit67()">狂點 67 火焰手勢！</button>
+      `;
+      const intervalId = setInterval(() => {
+        leftSec -= 1;
+        const tEl = document.getElementById('s67Timer');
+        if (tEl) tEl.textContent = String(Math.max(0, leftSec));
+        if (leftSec <= 0) {
+          endGame('67 大挑戰時間到！');
+        }
+      }, 1000);
+      timers.push(intervalId);
+    }
+
+    function hit67() {
+      const now = Date.now();
+      const gapMs = Math.max(40, now - lastS67ClickAt);
+      lastS67ClickAt = now;
+      const speedBonus = Math.min(50, Math.round(12000 / gapMs));
+      score += 10 + speedBonus;
+      document.getElementById('hudScore').textContent = String(score);
+      playTone(920, 60);
+    }
+
+    function uploadScoreToCloud(finalScore) {
+      const ownerId = document.getElementById('playerId').value.trim();
+      const rawPassword = document.getElementById('playerPwd').value.trim();
+      if (!ownerId || rawPassword.length < 4) {
+        document.getElementById('gameStatus').textContent += '（未填寫代號或密碼，僅保留本機分數）';
+        return;
+      }
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ownerId, rawPassword }));
+      google.script.run.withSuccessHandler(res => {
+        if (!res.ok) {
+          document.getElementById('gameStatus').textContent += `｜雲端同步失敗：${res.message}`;
+          return;
+        }
+        document.getElementById('hudBest').textContent = String(res.bestScore);
+        document.getElementById('gameStatus').textContent += `｜${res.message}`;
+        refreshLeaderboard();
+      }).saveGameScore(finalScore, ownerId, rawPassword, currentMode);
+    }
+
+    function selectBoardTab(modeKey) {
+      boardMode = modeKey;
+      document.querySelectorAll('#boardTabs button').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.board === modeKey);
+      });
+      refreshLeaderboard();
+    }
+
+    function refreshLeaderboard() {
+      const ownerId = document.getElementById('playerId').value.trim();
+      google.script.run.withSuccessHandler(res => {
+        if (!res.ok) return;
+        document.getElementById('hudBest').textContent = String(res.myBestScore || 0);
+        const tbody = document.getElementById('boardBody');
+        if (!res.top10 || !res.top10.length) {
+          tbody.innerHTML = '<tr><td colspan="3" style="color:#94a3b8;">尚無榜單資料</td></tr>';
+          return;
+        }
+        tbody.innerHTML = res.top10.map(row => `
+          <tr>
+            <td>${row.rank}</td>
+            <td>${escapeHtml(row.ownerId)}</td>
+            <td>${row.bestScore}</td>
+          </tr>
+        `).join('');
+      }).getGameLeaderboard(ownerId, boardMode);
+    }
+
+    function initNav() {
+      google.script.run.withSuccessHandler(url => {
+        if (!url) return;
+        const links = document.querySelectorAll('#topNav a');
+        links[0].href = url + '?page=schedule';
+        links[1].href = url + '?page=worklog';
+        links[2].href = url + '?page=game';
+      }).getWebAppUrl();
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      initNav();
+      const saved = sessionStorage.getItem(SESSION_KEY);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (parsed.ownerId) document.getElementById('playerId').value = parsed.ownerId;
+          if (parsed.rawPassword) document.getElementById('playerPwd').value = parsed.rawPassword;
+        } catch (e) {}
+      }
+      renderIdleStage();
+      refreshLeaderboard();
+    });
+  </script>
+</body>
+</html>
